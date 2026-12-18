@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controle de Motoristas</title>
+  <link rel="stylesheet" href="taskpane.css">
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <script src="taskpane.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Controle de Motoristas</h1>
+    <p class="muted">Aba monitorada: <strong>Entrada NF</strong></p>
+    <div id="status" class="status">Conectando ao Excel...</div>
+
+    <button id="start" class="primary">Iniciar monitoramento</button>
+    <button id="stop" class="secondary">Parar monitoramento</button>
+    <button id="enableAuto" class="secondary">Ativar início automático e ocultar painel</button>
+    <button id="disableAuto" class="secondary">Desativar início automático</button>
+
+    <hr>
+    <p><strong>Status:</strong> coluna H</p>
+    <p><strong>Registro:</strong> coluna I (Adentrou?)</p>
+    <p><strong>Regra:</strong> quando H receber “Adentrou”, I recebe “X” e não é apagada quando o status mudar.</p>
+    <p class="muted small">O suplemento precisa estar instalado e habilitado. O início automático é configurado por pasta de trabalho.</p>
+  </main>
+</body>
+</html>
