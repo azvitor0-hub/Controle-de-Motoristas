@@ -1,15 +1,193 @@
-* { box-sizing: border-box; }
-body { margin: 0; font-family: Arial, sans-serif; color: #242424; }
-.wrap { padding: 18px; }
-h1 { font-size: 20px; margin: 0 0 6px; }
-p { line-height: 1.45; margin: 8px 0; }
-.muted { color: #666; }
-.small { font-size: 12px; }
-.status { padding: 12px; margin: 16px 0; border-radius: 8px; background: #eee; color: #444; font-weight: 600; }
-.status.running { background: #e1f3e5; color: #176b2c; }
-.status.error { background: #fde7e9; color: #a4262c; }
-button { display: block; width: 100%; padding: 11px 12px; margin: 8px 0; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; }
-button:disabled { opacity: .45; cursor: default; }
-.primary { background: #107c41; color: white; }
-.secondary { background: #f2f2f2; color: #242424; }
-hr { border: 0; border-top: 1px solid #ddd; margin: 18px 0; }
+/* global Office, Excel */
+let monitoring = false;
+let busy = false;
+let scanRequested = false;
+
+const SHEET_NAMES = ["Entrada NF", "Saída NF"];
+const registeredSheets = [];
+
+Office.onReady(async () => {
+  Office.actions.associate("startMonitoring", startMonitoring);
+  Office.actions.associate("stopMonitoring", stopMonitoring);
+  Office.actions.associate("showTaskpane", showTaskpane);
+
+  document.getElementById("start").addEventListener("click", startMonitoring);
+  document.getElementById("stop").addEventListener("click", stopMonitoring);
+  document.getElementById("enableAuto").addEventListener("click", enableAutoStart);
+  document.getElementById("disableAuto").addEventListener("click", disableAutoStart);
+
+  setStatus("Suplemento conectado. Monitoramento desligado.");
+
+  const autoStart = Office.context.document.settings.get("ControleMotoristasAutoStart") === true;
+
+  if (autoStart) {
+    await startMonitoring();
+    try {
+      await Office.addin.hide();
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+});
+
+function setStatus(message, type = "") {
+  const el = document.getElementById("status");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "status " + type;
+}
+
+async function startMonitoring() {
+  if (monitoring) {
+    setStatus("Monitoramento das abas Entrada NF e Saída NF já está ativo.", "running");
+    return;
+  }
+
+  try {
+    await Excel.run(async (context) => {
+      for (const name of SHEET_NAMES) {
+        context.workbook.worksheets.getItem(name).onChanged.add(onWorksheetChanged);
+      }
+      await context.sync();
+    });
+
+    registeredSheets.splice(0, registeredSheets.length, ...SHEET_NAMES);
+    monitoring = true;
+
+    await scanAndMark();
+
+    setStatus("● Monitoramento ativo nas abas Entrada NF e Saída NF.", "running");
+
+  } catch (error) {
+    setStatus("Não foi possível iniciar: " + (error.message || error), "error");
+    console.error(error);
+  }
+}
+
+async function stopMonitoring() {
+  try {
+    if (registeredSheets.length) {
+      await Excel.run(async (context) => {
+        for (const name of registeredSheets) {
+          context.workbook.worksheets.getItem(name).onChanged.remove(onWorksheetChanged);
+        }
+        await context.sync();
+      });
+    }
+  } catch (error) {
+    console.warn("Falha ao remover eventos:", error);
+  }
+
+  registeredSheets.length = 0;
+  monitoring = false;
+  setStatus("Monitoramento desligado nas duas abas.");
+}
+
+async function onWorksheetChanged() {
+  if (monitoring) {
+    await scanAndMark();
+  }
+}
+
+async function scanAndMark() {
+  if (busy) {
+    scanRequested = true;
+    return;
+  }
+
+  busy = true;
+
+  try {
+    do {
+      scanRequested = false;
+
+      await Excel.run(async (context) => {
+        for (const name of SHEET_NAMES) {
+          const sheet = context.workbook.worksheets.getItem(name);
+
+          const statuses = sheet.getRange("H3:H1455");
+          const markers = sheet.getRange("I3:I1455");
+
+          statuses.load("values");
+          markers.load("values");
+
+          await context.sync();
+
+          for (let i = 0; i < statuses.values.length; i++) {
+            const status = String(statuses.values[i][0] ?? "").trim().toLowerCase();
+            const marker = String(markers.values[i][0] ?? "").trim();
+
+            if (status === "adentrou" && marker === "") {
+              sheet.getRange("I" + (i + 3)).values = [["X"]];
+            }
+          }
+        }
+
+        await context.sync();
+      });
+
+    } while (scanRequested);
+
+  } catch (error) {
+    console.error("Erro ao verificar as abas:", error);
+    setStatus("Erro ao verificar a planilha: " + (error.message || error), "error");
+
+  } finally {
+    busy = false;
+  }
+}
+
+async function enableAutoStart() {
+  try {
+    Office.context.document.settings.set("ControleMotoristasAutoStart", true);
+    Office.context.document.settings.set("Office.AutoShowTaskpaneWithDocument", true);
+
+    await new Promise((resolve, reject) => {
+      Office.context.document.settings.saveAsync((result) => {
+        if (result.status === Office.AsyncResultStatus.Succeeded) {
+          resolve();
+        } else {
+          reject(result.error);
+        }
+      });
+    });
+
+    await startMonitoring();
+
+    setStatus("Início automático ativado para as duas abas.", "running");
+
+    await Office.addin.hide();
+
+  } catch (error) {
+    setStatus("Não foi possível ativar: " + (error.message || error), "error");
+    console.error(error);
+  }
+}
+
+async function disableAutoStart() {
+  try {
+    Office.context.document.settings.set("ControleMotoristasAutoStart", false);
+    Office.context.document.settings.set("Office.AutoShowTaskpaneWithDocument", false);
+
+    await new Promise((resolve, reject) => {
+      Office.context.document.settings.saveAsync((result) => {
+        if (result.status === Office.AsyncResultStatus.Succeeded) {
+          resolve();
+        } else {
+          reject(result.error);
+        }
+      });
+    });
+
+    await stopMonitoring();
+
+    setStatus("Início automático desativado. Salve a pasta de trabalho.");
+
+  } catch (error) {
+    setStatus("Não foi possível desativar: " + (error.message || error), "error");
+  }
+}
+
+async function showTaskpane() {
+  await Office.addin.showAsTaskpane();
+}
